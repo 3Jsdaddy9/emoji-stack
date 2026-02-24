@@ -1,0 +1,473 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0,user-scalable=no">
+<title>Emoji Stack 🏗️ — How High Can You Stack?</title>
+<meta name="description" content="Stack emojis as high as you can! A simple, addictive one-tap game. Challenge your friends!">
+<meta property="og:title" content="Emoji Stack 🏗️ — How High Can You Stack?">
+<meta property="og:description" content="I scored {score} in Emoji Stack! Can you beat me?">
+<meta property="og:type" content="website">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏗️</text></svg>">
+<style>
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%;overflow:hidden;touch-action:manipulation}
+body{background:#1a1a2e;font-family:'Segoe UI',system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;user-select:none}
+#game{position:relative;width:100%;max-width:400px;height:600px;background:#16213e;border-radius:16px;overflow:hidden;box-shadow:0 0 40px rgba(0,0,0,0.5);cursor:pointer}
+#game canvas{width:100%;height:100%}
+.ui{position:absolute;top:0;left:0;right:0;padding:16px;display:flex;justify-content:space-between;align-items:flex-start;pointer-events:none;z-index:10}
+.score-box{background:rgba(0,0,0,0.6);padding:8px 16px;border-radius:12px;backdrop-filter:blur(8px)}
+.score-label{font-size:11px;color:#888;text-transform:uppercase;letter-spacing:1px}
+.score-val{font-size:28px;font-weight:800;color:#f0e68c}
+.best-val{font-size:14px;color:#10b981}
+#overlay{position:absolute;inset:0;background:rgba(0,0,0,0.85);display:flex;flex-direction:column;align-items:center;justify-content:center;z-index:20;backdrop-filter:blur(4px)}
+#overlay.hidden{display:none}
+.title{font-size:48px;margin-bottom:4px}
+.subtitle{font-size:22px;font-weight:700;margin-bottom:20px;background:linear-gradient(135deg,#f0e68c,#ff6b6b);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
+.desc{font-size:14px;color:#888;margin-bottom:30px;text-align:center;max-width:280px;line-height:1.5}
+.btn{background:linear-gradient(135deg,#667eea,#764ba2);border:none;color:#fff;padding:14px 40px;border-radius:12px;font-size:18px;font-weight:700;cursor:pointer;transition:transform 0.15s,box-shadow 0.15s;pointer-events:all}
+.btn:hover{transform:scale(1.05);box-shadow:0 4px 20px rgba(102,126,234,0.5)}
+.btn:active{transform:scale(0.97)}
+.final-score{font-size:64px;font-weight:900;color:#f0e68c;margin:10px 0}
+.share-btn{background:linear-gradient(135deg,#1DA1F2,#0d8ecf);margin-top:12px;padding:10px 28px;font-size:14px;border-radius:10px;border:none;color:#fff;cursor:pointer;font-weight:600;pointer-events:all}
+.share-btn:hover{transform:scale(1.05)}
+.restart-link{color:#888;margin-top:16px;font-size:13px;cursor:pointer;pointer-events:all;text-decoration:underline}
+.combo{position:absolute;font-size:24px;font-weight:800;pointer-events:none;z-index:15;animation:combo-pop 0.8s ease-out forwards}
+@keyframes combo-pop{0%{opacity:1;transform:translateY(0) scale(1)}100%{opacity:0;transform:translateY(-60px) scale(1.3)}}
+footer{margin-top:12px;font-size:11px;color:#555}
+footer a{color:#667eea;text-decoration:none}
+</style>
+</head>
+<body>
+
+<div id="game">
+  <div class="ui">
+    <div class="score-box">
+      <div class="score-label">Score</div>
+      <div class="score-val" id="score">0</div>
+    </div>
+    <div class="score-box">
+      <div class="score-label">Best</div>
+      <div class="best-val" id="best">0</div>
+    </div>
+  </div>
+  <canvas id="canvas"></canvas>
+  
+  <div id="overlay">
+    <div class="title">🏗️</div>
+    <div class="subtitle">Emoji Stack</div>
+    <div class="desc">Tap to drop emojis and stack them as high as you can!<br>Miss the stack and it's game over.</div>
+    <button class="btn" id="startBtn">▶ Play</button>
+  </div>
+</div>
+
+<footer>
+  <a href="https://github.com/jjjdaddy9" target="_blank">Made with 🤖</a>
+</footer>
+
+<script>
+(function(){
+'use strict';
+
+// ─── CONFIG ─────────────────────────────
+const EMOJIS = ['😀','😎','🤩','🥳','😈','👻','💀','🤖','👽','🎃','🦊','🐸','🐵','🐶','🐱','🦁','🐻','🐼','🐨','🐯','🎅','👑','💎','🔥','⭐','🌈','🍕','🍔','🎸','🚀','💣','🎯','🏆','🎪','🎭'];
+const BLOCK_W = 60;
+const BLOCK_H = 50;
+const SWING_SPEED_BASE = 2.5;
+const SWING_SPEED_INC = 0.15;
+const DROP_SPEED = 8;
+const SHRINK_PER_MISS = 4;
+const MIN_BLOCK_W = 20;
+
+// ─── STATE ──────────────────────────────
+let canvas, ctx, W, H;
+let gameState = 'menu'; // menu, playing, dropping, gameover
+let score = 0;
+let best = parseInt(localStorage.getItem('emojistack_best') || '0');
+let combo = 0;
+let stack = [];
+let current = null;
+let swingDir = 1;
+let swingSpeed = SWING_SPEED_BASE;
+let particles = [];
+let shakeTimer = 0;
+let comboTexts = [];
+
+// ─── INIT ───────────────────────────────
+function init() {
+  canvas = document.getElementById('canvas');
+  ctx = canvas.getContext('2d');
+  resize();
+  window.addEventListener('resize', resize);
+  
+  document.getElementById('game').addEventListener('click', onTap);
+  document.getElementById('game').addEventListener('touchstart', function(e){ e.preventDefault(); onTap(); }, {passive:false});
+  document.getElementById('startBtn').addEventListener('click', function(e){ e.stopPropagation(); startGame(); });
+  
+  document.getElementById('best').textContent = best;
+  requestAnimationFrame(loop);
+}
+
+function resize() {
+  const container = document.getElementById('game');
+  const rect = container.getBoundingClientRect();
+  canvas.width = rect.width * 2;
+  canvas.height = rect.height * 2;
+  W = canvas.width;
+  H = canvas.height;
+  ctx.scale(1, 1);
+}
+
+// ─── GAME LOGIC ─────────────────────────
+function startGame() {
+  score = 0;
+  combo = 0;
+  stack = [];
+  particles = [];
+  comboTexts = [];
+  swingSpeed = SWING_SPEED_BASE;
+  document.getElementById('score').textContent = '0';
+  document.getElementById('overlay').classList.add('hidden');
+  gameState = 'playing';
+  
+  // Base block
+  stack.push({
+    x: W/2 - BLOCK_W,
+    y: H - BLOCK_H - 20,
+    w: BLOCK_W * 2,
+    h: BLOCK_H,
+    emoji: EMOJIS[Math.floor(Math.random()*EMOJIS.length)],
+    settled: true
+  });
+  
+  spawnBlock();
+}
+
+function spawnBlock() {
+  const top = stack[stack.length - 1];
+  const w = top.w;
+  current = {
+    x: 0,
+    y: top.y - BLOCK_H - 10,
+    w: w,
+    h: BLOCK_H,
+    emoji: EMOJIS[Math.floor(Math.random()*EMOJIS.length)],
+    settled: false,
+    dropping: false,
+    dropY: 0
+  };
+  swingDir = 1;
+  gameState = 'playing';
+}
+
+function onTap() {
+  if (gameState === 'menu') return;
+  if (gameState === 'gameover') return;
+  if (gameState === 'dropping') return;
+  if (gameState === 'playing' && current) {
+    current.dropping = true;
+    current.dropY = current.y;
+    gameState = 'dropping';
+  }
+}
+
+function dropUpdate() {
+  if (!current || !current.dropping) return;
+  const target = stack[stack.length - 1];
+  const targetY = target.y - BLOCK_H;
+  
+  current.dropY += DROP_SPEED;
+  if (current.dropY >= targetY) {
+    current.dropY = targetY;
+    current.y = targetY;
+    
+    // Check overlap
+    const tLeft = target.x;
+    const tRight = target.x + target.w;
+    const cLeft = current.x;
+    const cRight = current.x + current.w;
+    
+    const overlapLeft = Math.max(tLeft, cLeft);
+    const overlapRight = Math.min(tRight, cRight);
+    const overlap = overlapRight - overlapLeft;
+    
+    if (overlap <= 0) {
+      // Miss — game over
+      gameOver();
+      return;
+    }
+    
+    // Perfect or partial
+    const perfectThreshold = current.w * 0.85;
+    const isPerfect = overlap >= perfectThreshold;
+    
+    if (isPerfect) {
+      combo++;
+      score += 1 + combo;
+      spawnComboText(current.x + current.w/2, current.dropY, combo);
+      spawnParticles(current.x + current.w/2, current.dropY, '#f0e68c', 12);
+      
+      current.x = overlapLeft;
+      current.w = overlap;
+      current.settled = true;
+      stack.push(current);
+    } else {
+      combo = 0;
+      score += 1;
+      
+      // Trim to overlap
+      const newW = Math.max(overlap - SHRINK_PER_MISS, MIN_BLOCK_W);
+      spawnParticles(current.x + current.w/2, current.dropY, '#ff6b6b', 6);
+      
+      if (newW <= MIN_BLOCK_W) {
+        gameOver();
+        return;
+      }
+      
+      current.x = overlapLeft;
+      current.w = newW;
+      current.settled = true;
+      stack.push(current);
+    }
+    
+    document.getElementById('score').textContent = score;
+    swingSpeed = SWING_SPEED_BASE + score * SWING_SPEED_INC;
+    
+    // Scroll view
+    if (stack.length > 6) {
+      const shift = BLOCK_H;
+      for (let s of stack) s.y += shift;
+    }
+    
+    spawnBlock();
+  }
+}
+
+function gameOver() {
+  gameState = 'gameover';
+  shakeTimer = 15;
+  spawnParticles(current.x + current.w/2, current.dropY, '#ef4444', 20);
+  
+  if (score > best) {
+    best = score;
+    localStorage.setItem('emojistack_best', best);
+    document.getElementById('best').textContent = best;
+  }
+  
+  setTimeout(showGameOver, 600);
+}
+
+function showGameOver() {
+  const overlay = document.getElementById('overlay');
+  overlay.innerHTML = `
+    <div class="title">💥</div>
+    <div class="subtitle">Game Over!</div>
+    <div class="final-score">${score}</div>
+    <div class="desc">You stacked ${stack.length - 1} emojis!${combo > 2 ? '<br>Max combo: ' + combo + '🔥' : ''}</div>
+    <button class="btn" onclick="location.reload()">🔄 Play Again</button>
+    <button class="share-btn" onclick="shareScore()">📤 Share Score</button>
+    <div class="restart-link" onclick="location.reload()">or tap anywhere</div>
+  `;
+  overlay.classList.remove('hidden');
+}
+
+window.shareScore = function() {
+  const text = `🏗️ I scored ${score} in Emoji Stack! Can you beat me?\n\n${location.href}`;
+  if (navigator.share) {
+    navigator.share({title:'Emoji Stack',text:text,url:location.href}).catch(()=>{});
+  } else {
+    navigator.clipboard.writeText(text).then(()=>alert('Score copied! Paste to share 📋'));
+  }
+};
+
+// ─── PARTICLES ──────────────────────────
+function spawnParticles(x, y, color, count) {
+  for (let i=0; i<count; i++) {
+    particles.push({
+      x, y,
+      vx: (Math.random()-0.5)*8,
+      vy: -Math.random()*6-2,
+      life: 30+Math.random()*20,
+      maxLife: 50,
+      size: 3+Math.random()*4,
+      color
+    });
+  }
+}
+
+function spawnComboText(x, y, combo) {
+  const texts = ['Nice!','Great!','Amazing!','PERFECT!','🔥 ON FIRE!','💥 UNSTOPPABLE!'];
+  const idx = Math.min(combo - 1, texts.length - 1);
+  comboTexts.push({ x, y: y - 20, text: texts[idx], life: 40, combo });
+}
+
+// ─── RENDER ─────────────────────────────
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+function update() {
+  // Swing
+  if (gameState === 'playing' && current && !current.dropping) {
+    current.x += swingSpeed * swingDir;
+    if (current.x + current.w > W - 10) swingDir = -1;
+    if (current.x < 10) swingDir = 1;
+  }
+  
+  // Drop
+  if (gameState === 'dropping') {
+    dropUpdate();
+  }
+  
+  // Particles
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i];
+    p.x += p.vx;
+    p.y += p.vy;
+    p.vy += 0.3;
+    p.life--;
+    if (p.life <= 0) particles.splice(i, 1);
+  }
+  
+  // Combo texts
+  for (let i = comboTexts.length - 1; i >= 0; i--) {
+    comboTexts[i].y -= 1.5;
+    comboTexts[i].life--;
+    if (comboTexts[i].life <= 0) comboTexts.splice(i, 1);
+  }
+  
+  // Shake
+  if (shakeTimer > 0) shakeTimer--;
+}
+
+function draw() {
+  ctx.save();
+  
+  // Screen shake
+  if (shakeTimer > 0) {
+    const sx = (Math.random() - 0.5) * shakeTimer;
+    const sy = (Math.random() - 0.5) * shakeTimer;
+    ctx.translate(sx, sy);
+  }
+  
+  // Background
+  const grad = ctx.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, '#0f0c29');
+  grad.addColorStop(0.5, '#302b63');
+  grad.addColorStop(1, '#24243e');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, W, H);
+  
+  // Grid lines
+  ctx.strokeStyle = 'rgba(255,255,255,0.03)';
+  ctx.lineWidth = 1;
+  for (let y = 0; y < H; y += 40) {
+    ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke();
+  }
+  
+  // Stack
+  for (const block of stack) {
+    drawBlock(block, block.y);
+  }
+  
+  // Current (swinging or dropping)
+  if (current && gameState !== 'gameover') {
+    const y = current.dropping ? current.dropY : current.y;
+    drawBlock(current, y);
+    
+    // Guide line
+    if (!current.dropping) {
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = 'rgba(255,255,255,0.15)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(current.x + current.w/2, y + BLOCK_H);
+      ctx.lineTo(current.x + current.w/2, H);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  }
+  
+  // Particles
+  for (const p of particles) {
+    const alpha = p.life / p.maxLife;
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = p.color;
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  
+  // Combo texts
+  for (const ct of comboTexts) {
+    const alpha = ct.life / 40;
+    ctx.globalAlpha = alpha;
+    ctx.font = `bold ${20 + ct.combo * 2}px system-ui`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#f0e68c';
+    ctx.shadowColor = '#ff6b6b';
+    ctx.shadowBlur = 10;
+    ctx.fillText(ct.text, ct.x, ct.y);
+    ctx.shadowBlur = 0;
+  }
+  ctx.globalAlpha = 1;
+  
+  ctx.restore();
+}
+
+function drawBlock(block, y) {
+  const x = block.x;
+  const w = block.w;
+  const h = block.h;
+  const r = 8;
+  
+  // Shadow
+  ctx.fillStyle = 'rgba(0,0,0,0.3)';
+  roundRect(ctx, x + 3, y + 3, w, h, r);
+  ctx.fill();
+  
+  // Block
+  const blockGrad = ctx.createLinearGradient(x, y, x, y + h);
+  blockGrad.addColorStop(0, 'rgba(255,255,255,0.15)');
+  blockGrad.addColorStop(1, 'rgba(255,255,255,0.05)');
+  ctx.fillStyle = blockGrad;
+  roundRect(ctx, x, y, w, h, r);
+  ctx.fill();
+  
+  ctx.strokeStyle = 'rgba(255,255,255,0.2)';
+  ctx.lineWidth = 1.5;
+  roundRect(ctx, x, y, w, h, r);
+  ctx.stroke();
+  
+  // Emoji
+  const fontSize = Math.min(w * 0.5, 32);
+  ctx.font = `${fontSize}px system-ui`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(block.emoji, x + w/2, y + h/2);
+}
+
+function roundRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+// ─── START ──────────────────────────────
+init();
+
+})();
+</script>
+</body>
+</html>
